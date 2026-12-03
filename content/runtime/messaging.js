@@ -167,6 +167,19 @@
       })();
       return true;
     }
+    if (message.type === 'SFFA_PAGE_TOOL') {
+      // More checks (field rules, keyboard order, text stress, page data). Read-only or undoable.
+      if (!window.SFFAPageTools) { sendResponse({ ok: false, error: 'Page tools are not loaded. Reload the tab and try again.' }); return true; }
+      if (RT.currentRun && !['fieldRules', 'tabOrder', 'areaSelect'].includes(message.tool)) {
+        sendResponse({ ok: false, error: 'A fill or QA run is in progress in this tab. Wait for it to finish.' });
+        return true;
+      }
+      window.SFFAPageTools.run(message.tool, message.action)
+        .then(result => sendResponse(result))
+        .catch(error => sendResponse({ ok: false, error: error.message }));
+      return true;
+    }
+
     if (message.type === 'SFFA_SECURITY_SCAN') {
       try { sendResponse({ ok: true, result: window.SFFASecurityScanner.scan() }); }
       catch (e) { sendResponse({ ok: false, error: e.message }); }

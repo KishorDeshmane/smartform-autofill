@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 2026-11-27
+- **Page evidence: three capture choices** (Output → Reports): **Selected area** (drag a box on the page, Esc cancels; saves exactly that box), **Visible screen** (what is on screen now) and **Full page** (as before, with console and network summaries). Chrome's "debugging" bar now appears before you draw the box, so the page cannot move between selecting and capturing (it used to shift centred pages by a few pixels), and the box is cut from the screen at any screen scaling (e.g. 125%). A page cannot start an area capture by itself: it works only after you click Capture in QA Kit, within two minutes.
+- **More checks** (Test tab, new card): **Field rules** (every field's required/length/pattern/min/max/file-type rules, with likely gaps flagged; copy as table or CSV), **Keyboard order** (numbers every Tab stop on the page and finds skipped, unreachable and invisible stops, positive tabindex and backward jumps), **Text stress** (Unicode, emoji, symbols and long text in text boxes; page text 40% longer as after translation; right-to-left layout; **Restore page** undoes all of it) and **Fresh session** (clears this site's cookies and stored data after a confirmation, then reloads).
+- **Responsive sweep** (Setup → Viewport): full-page screenshots at several screen sizes in one go, each checked for sideways scrolling, with a one-file HTML report on request.
+- **Run history** (Output tab): every Full QA run is kept per page (last 10) and compared with the previous run: newly failing, fixed, new and missing fields, changed counts.
+- **Test session** (Output tab): exploratory session with a charter, a timer that can be paused, and Note/Bug/Question/Idea notes that remember the time and page; export as text or HTML.
+- **Fixed:** the viewport preview missed sideways scrolling on phone sizes when Chrome zoomed out to fit a too-wide page. It now compares with the page's layout width.
+
 ### 2026-11-26
 - **Fill profiles** (Options → Fill profiles): fixed test values per project, for the sites you list (`*.acme.test` covers the domain and its subdomains). Write one value per line, e.g. `email = qa+{n}@acme.test` or `Company name = Acme Test Pvt Ltd`; `{n}` becomes 6 random digits, the same in every field of one fill. On other sites nothing changes. The Activity log names the profile used.
 - **Drag-and-drop-only upload areas are filled.** Areas that only say "Drag & drop your file here" and have no file box now get the mapped file dropped on them. Areas with a Browse button or a file box are filled as before.

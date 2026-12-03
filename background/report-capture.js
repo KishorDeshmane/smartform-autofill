@@ -6,6 +6,7 @@
   const MAX_BUFFERED_LINES = 400;
   const MAX_CAPTURE_HEIGHT_PX = 16000;
   const MAX_CANVAS_AREA_PX = 180 * 1000 * 1000;
+  const MIN_REPORT_WIDTH_PX = 900;
   const LAZY_SCROLL_BUDGET_MS = 3000;
   /** Redacts credentials and sensitive query/hash values from captured URLs. */
   function sanitizeUrl(raw) {
@@ -657,7 +658,7 @@
       const pageSize = layout.cssContentSize || layout.contentSize;
       if (!pageSize?.width || !pageSize?.height) throw new Error('Could not read full-page dimensions.');
       const evaluated = await cdpSend(tabId, 'Runtime.evaluate', {
-        expression: '({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,scrollHeight:document.documentElement.scrollHeight})',
+        expression: '({width:innerWidth,height:innerHeight,clientWidth:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,scrollHeight:document.documentElement.scrollHeight})',
         returnByValue: true
       });
       const metrics = evaluated.result?.value;
@@ -675,7 +676,10 @@
         requested: { width, height },
         actual: { width: metrics.width, height: metrics.height },
         document: { width: metrics.scrollWidth, height: metrics.scrollHeight },
-        horizontalOverflow: metrics.scrollWidth > metrics.width + 1,
+        // Compare with the layout width: on a phone Chrome zooms out to show a too-wide page, so
+        // innerWidth grows with the content and would hide the overflow.
+        layoutWidth: metrics.clientWidth || metrics.width,
+        horizontalOverflow: metrics.scrollWidth > (metrics.clientWidth || metrics.width) + 1,
         capturedWidth: captureWidth,
         capturedHeight: captureHeight,
         truncated: captureHeight < pageSize.height || captureWidth < pageSize.width,
@@ -822,11 +826,67 @@
     } catch (e) { /* Best-effort fallback: failure is intentionally non-fatal. */ }
   }
 
-  /** Captures page imagery and session activity, then returns report data or an error. */
-  /** `download: false` returns the image (imageDataUrl, filename) instead of saving it, so the user chooses later. */
-  async function captureFullPageReport(tabId, { download = true } = {}) {
+  /**
+   * A selected area: a box on the screen in CSS pixels, plus the window size it was measured in
+   * (to convert to screenshot pixels at any screen scaling or zoom). Null when it is not usable.
+   */
+  function normalizeClip(clip) {
+    const [x, y, width, height, viewportWidth, viewportHeight] = ['x', 'y', 'width', 'height', 'viewportWidth', 'viewportHeight'].map(key => Number(clip?.[key]));
+    if (![x, y, width, height, viewportWidth, viewportHeight].every(Number.isFinite) || width < 4 || height < 4 || viewportWidth < 50 || viewportHeight < 50) return null;
+    // Keep the box inside the window.
+    const left = Math.max(0, Math.min(x, viewportWidth)), top = Math.max(0, Math.min(y, viewportHeight));
+    const right = Math.max(left, Math.min(x + width, viewportWidth)), bottom = Math.max(top, Math.min(y + height, viewportHeight));
+    if (right - left < 4 || bottom - top < 4) return null;
+    return { x: left, y: top, width: right - left, height: bottom - top, viewportWidth, viewportHeight };
+  }
+
+  /** Cuts the selected box out of a screenshot of the window (PNG, base64 in and out). */
+  async function cropScreenshot(base64, area) {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
+    try {
+      // Screenshot pixels per CSS pixel (screen scaling such as 125 %, page zoom).
+      const ratio = bitmap.width / area.viewportWidth;
+      const sx = Math.max(0, Math.round(area.x * ratio)), sy = Math.max(0, Math.round(area.y * ratio));
+      const sw = Math.max(1, Math.min(bitmap.width - sx, Math.round(area.width * ratio)));
+      const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round(area.height * ratio)));
+      const canvas = new OffscreenCanvas(sw, sh);
+      canvas.getContext('2d').drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+      const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return { data: btoa(binary), width: sw, height: sh };
+    } finally {
+      bitmap.close?.();
+    }
+  }
+
+  /**
+   * Selected-area capture, step 1 (when the tester clicks Capture): start the debugger now, so Chrome's
+   * "started debugging" bar appears and the page settles BEFORE the box is drawn. What the tester
+   * selects is then exactly what is on screen when the picture is taken.
+   */
+  async function prepareAreaCapture(tabId) {
+    const { freshlyAttached } = await ensureAttached(tabId);
+    if (freshlyAttached) await sleep(500);
+    return { ok: true };
+  }
+
+  /** The tester cancelled (or never drew a box): let the debugger go again. */
+  async function cancelAreaCapture(tabId) {
+    await releaseDebuggerIfUnused(tabId).catch(() => {});
+    return { ok: true };
+  }
+
+  /**
+   * Captures page imagery and session activity, then returns report data or an error.
+   * `mode`: 'full' (whole page, default), 'visible' (what is on screen now) or 'area' (`clip`, page pixels).
+   * `download: false` returns the image (imageDataUrl, filename) instead of saving it, so the user chooses later.
+   */
+  async function captureFullPageReport(tabId, { download = true, mode = 'full', clip = null } = {}) {
+    const area = mode === 'area' ? normalizeClip(clip) : null;
+    if (mode === 'area' && !area) return { ok: false, error: 'The selected area is too small. Drag a larger box.' };
     await pullPageActivity(tabId);
-    const { session } = await ensureAttached(tabId);
+    const { session, freshlyAttached } = await ensureAttached(tabId);
 
     const notes = [];
     if (!session.captureActive && !session.consoleLines.length && !session.networkLines.length) {
@@ -834,40 +894,56 @@
     }
 
     try {
-      await triggerLazyContent(tabId);
-
-      const metrics = await cdpSend(tabId, 'Page.getLayoutMetrics');
-      const size = metrics.cssContentSize || metrics.contentSize;
-      if (!size || !size.width || !size.height) throw new Error('Could not read page dimensions');
-
-      let clippedHeight = size.height;
-      if (clippedHeight > MAX_CAPTURE_HEIGHT_PX) {
-        notes.push(`Page is ${Math.round(size.height)}px tall — capture truncated to the first ${MAX_CAPTURE_HEIGHT_PX}px (browser screenshot size limit).`);
-        clippedHeight = MAX_CAPTURE_HEIGHT_PX;
-      }
-
       let shot;
       let usedViewportFallback = false;
-      try {
-        shot = await cdpSend(tabId, 'Page.captureScreenshot', {
-          format: 'png',
-          captureBeyondViewport: true,
-          clip: { x: 0, y: 0, width: size.width, height: clippedHeight, scale: 1 }
-        });
-      } catch (captureErr) {
-        notes.push(`Full-page capture failed (${captureErr.message}) — fell back to a viewport-only screenshot.`);
-        usedViewportFallback = true;
+      if (mode === 'visible') {
+        // Exactly what is on screen now: no scrolling, no lazy loading.
+        notes.push('Visible screen only: the part of the page that was on screen when captured.');
+        // Chrome's "started debugging" bar has just appeared: let the page settle under it first.
+        if (freshlyAttached) await sleep(500);
         shot = await cdpSend(tabId, 'Page.captureScreenshot', { format: 'png' });
+      } else if (area) {
+        // The window as it is on screen (never captureBeyondViewport: that resizes the page to its full
+        // height, and centred or full-height layouts move away from the box the tester drew), then the box is cut out.
+        const screen = await cdpSend(tabId, 'Page.captureScreenshot', { format: 'png' });
+        const cropped = await cropScreenshot(screen.data, area);
+        notes.push(`Selected area only: ${Math.round(area.width)} × ${Math.round(area.height)} px of the screen.`);
+        shot = { data: cropped.data };
+      } else {
+        await triggerLazyContent(tabId);
+
+        const metrics = await cdpSend(tabId, 'Page.getLayoutMetrics');
+        const size = metrics.cssContentSize || metrics.contentSize;
+        if (!size || !size.width || !size.height) throw new Error('Could not read page dimensions');
+
+        let clippedHeight = size.height;
+        if (clippedHeight > MAX_CAPTURE_HEIGHT_PX) {
+          notes.push(`Page is ${Math.round(size.height)}px tall — capture truncated to the first ${MAX_CAPTURE_HEIGHT_PX}px (browser screenshot size limit).`);
+          clippedHeight = MAX_CAPTURE_HEIGHT_PX;
+        }
+
+        try {
+          shot = await cdpSend(tabId, 'Page.captureScreenshot', {
+            format: 'png',
+            captureBeyondViewport: true,
+            clip: { x: 0, y: 0, width: size.width, height: clippedHeight, scale: 1 }
+          });
+        } catch (captureErr) {
+          notes.push(`Full-page capture failed (${captureErr.message}) — fell back to a viewport-only screenshot.`);
+          usedViewportFallback = true;
+          shot = await cdpSend(tabId, 'Page.captureScreenshot', { format: 'png' });
+        }
       }
 
       const settings = await self.SFFAStorage?.getSettings?.();
       const redactPaths = settings?.redactPathsInReports !== false;
-      const composedDataUrl = await composeReportImage(
-        shot.data, session.consoleLines, session.networkLines, session.flaggedErrors, session.counts, notes, redactPaths
-      );
+      // A selected area is saved as just that picture (like a snipping tool); the other modes add the activity panel.
+      const composedDataUrl = area
+        ? `data:image/png;base64,${shot.data}`
+        : await composeReportImage(shot.data, session.consoleLines, session.networkLines, session.flaggedErrors, session.counts, notes, redactPaths);
 
       const timestamp = Date.now();
-      const filename = `sffa-report-${timestamp}.png`;
+      const filename = `sffa-report-${mode === 'visible' ? 'screen-' : area ? 'area-' : ''}${timestamp}.png`;
       if (download) {
         const downloadId = await root.SFFAExt.downloads.download({ url: composedDataUrl, filename, saveAs: true });
         if (downloadId == null) throw new Error('The report image was captured but the browser could not start its download.');
@@ -879,7 +955,8 @@
         consoleCount: session.consoleLines.length,
         networkCount: session.networkLines.length,
         errorCount: session.flaggedErrors.length,
-        usedViewportFallback
+        usedViewportFallback,
+        mode: area ? 'area' : mode === 'visible' ? 'visible' : 'full'
       };
     } catch (e) {
       return { ok: false, error: e.message };
@@ -923,7 +1000,9 @@
       downscaleNotes.push(`Screenshot downscaled ~${(1 / scale).toFixed(1)}x to fit within the browser's canvas size limit.`);
     }
 
-    const width = shotBitmap.width;
+    // A small selected area still gets a readable activity panel: the picture is centred on a grey band.
+    const width = Math.max(shotBitmap.width, MIN_REPORT_WIDTH_PX);
+    const shotX = Math.floor((width - shotBitmap.width) / 2);
     const padding = 16;
     const lineHeight = 16;
     const maxTextWidth = width - padding * 2;
@@ -991,7 +1070,11 @@
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d');
 
-    ctx.drawImage(shotBitmap, 0, 0);
+    if (shotX > 0) {
+      ctx.fillStyle = '#e5e7eb';
+      ctx.fillRect(0, 0, width, shotBitmap.height);
+    }
+    ctx.drawImage(shotBitmap, shotX, 0);
 
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, shotBitmap.height, width, logsHeight);
@@ -1048,7 +1131,32 @@
     return `data:${blob.type || 'application/octet-stream'};base64,${btoa(binary)}`;
   }
 
+  /**
+   * Fresh session: deletes every cookie the page's address uses (also HttpOnly login cookies and
+   * cookies of parent domains) and the origin's storage (local storage, IndexedDB, caches, service
+   * workers). Other sites are not touched. Returns { ok, cookies }.
+   */
+  async function clearSiteData(tabId, url) {
+    let origin;
+    try { origin = new URL(url).origin; } catch (_) { throw new Error('This tab is not showing a website.'); }
+    if (!/^https?:\/\//.test(origin)) throw new Error('Only website (http/https) data can be cleared.');
+    await ensureAttached(tabId);
+    let cookies = 0;
+    try {
+      const { cookies: list = [] } = await cdpSend(tabId, 'Network.getCookies', { urls: [url] });
+      for (const cookie of list) {
+        await cdpSend(tabId, 'Network.deleteCookies', { name: cookie.name, domain: cookie.domain, path: cookie.path });
+        cookies++;
+      }
+      await cdpSend(tabId, 'Storage.clearDataForOrigin', { origin, storageTypes: 'cookies,local_storage,indexeddb,cache_storage,service_workers,websql,file_systems' });
+    } finally {
+      await releaseDebuggerIfUnused(tabId).catch(() => {});
+    }
+    return { ok: true, cookies };
+  }
+
   root.SFFAReportCapture = {
+    clearSiteData, prepareAreaCapture, cancelAreaCapture,
     captureFullPageReport, startCaptureSession, stopCaptureSession, isSessionAttached, getSessionSummary, setNetworkProfile,
     captureViewportPreview, applyViewportOverride, restoreViewportOverride,
     /** Live check: true once the optional debugger permission has been granted. */

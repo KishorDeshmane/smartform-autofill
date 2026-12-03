@@ -103,6 +103,17 @@ Let the extension press the page's Submit, Save or Next button.
 - In the picked-element card, choose the wait between clicks (1–10 seconds).
 - **Advanced action settings → Pause when 100 or more matching actions are found** adds the chosen pause between Save clicks.
 
+### 3.1 More checks (Test tab, below step 3)
+
+Open the **More checks** card. Nothing is submitted, and every change to the page can be undone.
+
+| Tool | What it does | How to use |
+|---|---|---|
+| **Field rules** | Lists every field with the rules the page sets: required, min/max length, pattern, min/max, step, accepted file types, autocomplete. Flags likely gaps: no label (only a placeholder), an email box of type text, a phone or PIN box without a pattern or max length, a pattern without a hint. | **Show field rules**. Compare with the requirements. **Copy as table** (Markdown for Jira/Confluence) or **Download CSV**. |
+| **Keyboard order** | Numbers every Tab stop on the page. Finds fields the Tab key skips (`tabindex="-1"`), clickable things the keyboard cannot reach, Tab stops nobody can see, positive `tabindex`, and focus jumping back up the page. Problems get a dashed box or an orange number. | **Show tab order**, press Tab on the page and follow the numbers. **Hide numbers** removes them. |
+| **Text stress** | **Fill Unicode & long text**: puts Hindi, accented letters, Chinese/Japanese/Korean, emoji, quotes and `<b>`-like symbols, right-to-left text and very long text in the text boxes (no more than a box's max length, like typing) and reports boxes that change the text. **Lengthen page text**: makes all page text about 40% longer with accents, as after translation, and marks text that gets cut off. **Flip to right-to-left**: shows the page as Arabic/Hebrew users see it. Each also reports sideways scrolling. | Click a button, look at the page. **Restore page** puts back every value, text and the direction. |
+| **Fresh session** | Deletes this site's cookies (in Chrome/Edge also HttpOnly login cookies), local and session storage, IndexedDB and cached files, then reloads, so you see the site as a new visitor. Other sites are not touched. In Firefox, HttpOnly cookies cannot be removed; the result says so. | **Clear site data & reload**, then confirm. You are logged out of this site. |
+
 ---
 
 ## 4. Output tab
@@ -111,9 +122,11 @@ Let the extension press the page's Submit, Save or Next button.
 |---|---|
 | **QA summary** | Passed / Failed / Skipped counts of the last run. **More metrics** shows fields, issues, score, accessibility, console errors, failed requests and duration. |
 | **Test cases** | Click **Generate test cases**. Click a type chip to see only that type; **All** shows everything. Export with **Export CSV**, or the menu: **Markdown**, **HTML report**, **Print / save as PDF**, **Playwright JS / TS / Python**. Exports always contain all cases. |
-| **Reports → Capture page evidence (PNG)** | Chrome/Edge only. Saves a full-page screenshot with console and network summaries. **Stop capturing** ends it. |
+| **Reports → Capture page evidence (PNG)** | Chrome/Edge only. Choose **What to capture**: **Selected area** (after clicking, drag a box on the page; Esc cancels; only that box is saved, like a snipping tool; the file is saved even if the popup closes), **Visible screen** (what is on screen now) or **Full page** (top to bottom). Visible screen and Full page have console and network summaries under the picture. The choice is remembered. **Stop capturing** ends recording. |
 | **Generated data** | **View data** shows the fake values used last. **Copy**, **Export JSON**, **Export CSV**. |
 | **Activity log** | **View logs** shows what the extension did, step by step. **Clear** empties it. |
+| **Run history** | Every Full QA run is kept for its page (the last 10). After the next build, run Full QA again: the card lists fields that **newly fail**, fields that were **fixed**, new and missing fields, and changed counts. **Copy comparison** for the bug report; **Clear this page's history** removes the runs. |
+| **Test session** | For exploratory testing. Write a **charter** (what you will explore), **Start session**, and add notes as you go: **Note**, **Bug**, **Question** or **Idea** (Ctrl+Enter adds one). Each note keeps the time and the page. **Pause** / **Resume**, **End session**, then **Copy as text** or **Download report (HTML)**. The session keeps running when the popup is closed. |
 
 ---
 
@@ -153,6 +166,7 @@ Recording does not use Chrome's debugger, so Chrome shows no "debugging" bar for
 3. **Apply to current page** — use the real page at that size. It stays until **Restore viewport**.
 4. **Preview at this size** — shows a screenshot preview only (zoom with − / + / Reset).
 5. **Open page in a resized window** — opens the page in a new window of that size.
+6. **Responsive sweep** — tick the sizes (320 px phone to 1920 px desktop) and click **Run sweep**. Each size gets a full-page screenshot and a check for sideways scrolling; **View screenshot** shows it. **Download report (HTML)** saves all screenshots in one file. The page goes back to its own size after each screenshot.
 
 ### 5.5 Danger zone
 

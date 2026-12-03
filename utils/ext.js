@@ -315,6 +315,7 @@
     'content/qa-engine.js',
     'content/security-scanner.js',
     'content/accessibility-scanner.js',
+    'content/page-tools.js',
     'content/runtime/core.js',
     'content/runtime/fill.js',
     'content/runtime/full-qa.js',

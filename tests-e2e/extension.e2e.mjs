@@ -121,6 +121,24 @@ const PAGES = {
     });
     document.addEventListener('mouseup', () => { dragging = false; });
   </script></body>`,
+  // More checks: fields with and without rules, keyboard traps, a box that clips its text.
+  '/checks': `<!doctype html><title>Checks</title><body><form onsubmit="return false">
+    <label>Full name <input name="fullname" required maxlength="40" value="Original name"></label>
+    <label>Email <input type="text" name="email"></label>
+    <label>Mobile number <input name="mobile"></label>
+    <label>PIN code <input name="pin" pattern="[0-9]{6}" title="6 digits"></label>
+    <label>Short code <input name="code" maxlength="10"></label>
+    <label>Hidden from Tab <input name="skipped" tabindex="-1"></label>
+    <div role="button" id="fakeBtn" onclick="window.fake=1" style="display:inline-block;padding:4px;border:1px solid">Fake button</div>
+    <button type="button" tabindex="3">Jumps first</button>
+    <span id="clip" style="display:inline-block;width:80px;overflow:hidden;white-space:nowrap">Save draft</span>
+  </form></body>`,
+  // A mobile-ready page with one 900px-wide table: scrolls sideways on phones, fits on laptops.
+  '/wide': `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Wide</title></head><body style="margin:0"><h1>Orders</h1><div style="width:900px;height:40px;background:#ddd">Wide table</div></body></html>`,
+  // A login-style page: a red box centred in a full-height section, then long content below.
+  '/hero': `<!doctype html><title>Hero</title><body style="margin:0"><section style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff"><div id="target" style="width:160px;height:100px;background:rgb(220,38,38)"></div></section><div style="height:2000px;background:rgb(37,99,235)"></div></body>`,
+  // A tall page (3000px) for the page-evidence capture modes.
+  '/tall': `<!doctype html><title>Tall</title><body style="margin:0"><div style="height:1000px;background:#dbeafe">Top</div><div style="height:1000px;background:#fde68a">Middle</div><div style="height:1000px;background:#bbf7d0">Bottom</div></body>`,
   // "Choose File" label wrapping a hidden input whose card names no known document type.
   '/choose-file': `<!doctype html><title>Choose file</title><body><div class="space-y-2"><p>Board resolution for the applicant</p>
     <div class="flex items-center gap-3"><label class="flex cursor-pointer items-center gap-2 rounded-lg border">Choose File
@@ -824,6 +842,82 @@ test('fill profiles: a profile saved on the Options page fills its fixed values 
   } finally { await env.close(); }
 });
 
+test('More checks: field rules, keyboard order and text stress report problems, and Restore page puts everything back', async () => {
+  const env = await launch();
+  try {
+    const { site, popup } = await env.open('/checks');
+    await popup.evaluate(() => { document.getElementById('moreChecksCard').open = true; });
+
+    await popup.click('#fieldRulesBtn');
+    await popup.waitForSelector('#fieldRulesResult .tool-list li', { timeout: 30000 });
+    const rules = (await popup.textContent('#fieldRulesResult')).replace(/\s+/g, ' ');
+    for (const part of [/6 field\(s\)/, /Full name.*required.*max length 40/, /Looks like an email but type is text/, /Phone field without pattern or max length/, /pattern \[0-9\]\{6\}/]) assert.match(rules, part);
+
+    await popup.click('#tabOrderBtn');
+    await popup.waitForSelector('#tabOrderResult .tool-summary', { timeout: 30000 });
+    const order = (await popup.textContent('#tabOrderResult')).replace(/\s+/g, ' ');
+    assert.match(order, /Fields the Tab key skips.*Hidden from Tab/);
+    assert.match(order, /not reachable by keyboard.*Fake button/);
+    assert.match(order, /Positive tabindex.*Jumps first/);
+    assert.equal(await site.locator('[data-qa-kit-overlay="tab-order"]').count(), 1, 'numbers drawn on the page');
+    await popup.click('#tabOrderHideBtn');
+    await popup.waitForFunction(() => document.getElementById('tabOrderResult').classList.contains('hidden'));
+    assert.equal(await site.locator('[data-qa-kit-overlay]').count(), 0, 'numbers removed');
+
+    await popup.click('#stressFillBtn');
+    await popup.waitForSelector('#textStressResult .tool-list li', { timeout: 30000 });
+    assert.match(await popup.textContent('#textStressResult'), /Short code.*Kept all 10 characters \(limited to max length 10, as when typing\)/);
+    assert.notEqual(await site.inputValue('input[name=fullname]'), 'Original name');
+
+    await popup.click('#stressPseudoBtn');
+    await popup.waitForFunction(() => /made about 40% longer/.test(document.getElementById('textStressResult').textContent));
+    assert.match(await popup.textContent('#textStressResult'), /cut their text/);
+    assert.match(await site.textContent('#clip'), /^\[Šávé dráft ·+\]$/);
+
+    await popup.click('#stressRtlBtn');
+    await popup.waitForFunction(() => /now right-to-left/.test(document.getElementById('textStressResult').textContent));
+    assert.equal(await site.getAttribute('html', 'dir'), 'rtl');
+
+    await popup.click('#stressRestoreBtn');
+    await popup.waitForFunction(() => /Put back/.test(document.getElementById('textStressResult').textContent));
+    assert.equal(await site.inputValue('input[name=fullname]'), 'Original name');
+    assert.equal(await site.inputValue('input[name=code]'), '');
+    assert.equal(await site.textContent('#clip'), 'Save draft');
+    assert.equal(await site.getAttribute('html', 'dir'), null);
+    assert.equal(await site.locator('[data-qa-kit-overlay]').count(), 0);
+    assert.deepEqual(env.errors, []);
+  } finally { await env.close(); }
+});
+
+test('More checks: Fresh session asks first, then clears this site\'s cookies (also HttpOnly) and storage and reloads', async () => {
+  const env = await launch();
+  try {
+    const { site, popup } = await env.open('/checks');
+    await env.context.addCookies([
+      { url: ORIGIN, name: 'login', value: 'secret', httpOnly: true, secure: true },
+      { url: ORIGIN, name: 'visible', value: '1', secure: true },
+      { url: 'https://other.example.org', name: 'other', value: 'keep', secure: true }
+    ]);
+    await site.evaluate(() => { window.localStorage.setItem('k', '1'); window.sessionStorage.setItem('s', '1'); });
+    await popup.evaluate(() => { document.getElementById('moreChecksCard').open = true; });
+
+    await popup.click('#freshSessionBtn');
+    await popup.waitForSelector('#confirmDialog[open]');
+    await popup.click('#confirmCancel');
+    assert.equal((await env.context.cookies(ORIGIN)).length, 2, 'Cancel changes nothing');
+
+    await popup.click('#freshSessionBtn');
+    await popup.click('#confirmOk');
+    await popup.waitForSelector('#freshSessionResult:not(.hidden)', { timeout: 30000 });
+    assert.match(await popup.textContent('#freshSessionResult'), /deleted by the browser/);
+    await site.waitForLoadState('load');
+    assert.deepEqual(await env.context.cookies(ORIGIN), [], 'site cookies gone, HttpOnly included');
+    assert.equal((await env.context.cookies('https://other.example.org')).length, 1, 'other sites untouched');
+    assert.deepEqual(await site.evaluate(() => [window.localStorage.length, window.sessionStorage.length]), [0, 0]);
+    assert.deepEqual(env.errors, []);
+  } finally { await env.close(); }
+});
+
 test('Danger zone: "Clear all data" really clears stored data after confirmation', async () => {
   const env = await launch();
   try {
@@ -936,6 +1030,86 @@ test('page actions: a Submit button is found and pressed; Submit payment and Del
     await popup.waitForTimeout(500);
     const counts = await site.evaluate(() => ({ submits: window.submits || 0, pays: window.pays || 0, deletes: window.deletes || 0 }));
     assert.deepEqual(counts, { submits: 1, pays: 0, deletes: 0 }, JSON.stringify(counts));
+  } finally { await env.close(); }
+});
+
+test('run history: each Full QA run is kept for its page and compared with the previous one', async () => {
+  const env = await launch();
+  try {
+    let { popup } = await env.open('/modal');
+    await popup.click('#fullQaModeButton');
+    await popup.click('#fillFormBtn');
+    await popup.waitForSelector('#fillStatus.success, #fillStatus.warning, #fillStatus.error', { timeout: 120000 });
+    await popup.click('#tabOutputButton');
+    await popup.waitForFunction(() => document.getElementById('runHistoryCount').textContent === '1 run', null, { timeout: 10000 });
+    assert.match(await popup.textContent('#runHistoryBody'), /Run Full QA again/);
+
+    // Pretend an older build failed the first field: the comparison must report it as fixed.
+    const label = await popup.evaluate(async () => {
+      const data = await window.SFFAExt.store.get('sffaRunHistory');
+      const [key] = Object.keys(data.pages);
+      const latest = data.pages[key].runs[0];
+      const older = JSON.parse(JSON.stringify(latest));
+      older.at -= 3600000;
+      older.fields[0].status = 'fail';
+      older.counts.failed += 1;
+      data.pages[key].runs.unshift(older);
+      await window.SFFAExt.store.set('sffaRunHistory', data);
+      return latest.fields[0].key;
+    });
+    ({ popup } = await env.open('/modal'));
+    await popup.click('#tabOutputButton');
+    await popup.waitForFunction(() => document.getElementById('runHistoryCount').textContent === '2 runs', null, { timeout: 10000 });
+    const body = (await popup.textContent('#runHistoryBody')).replace(/\s+/g, ' ');
+    assert.match(body, /nothing new is failing/);
+    assert.ok(body.includes(`Fixed: ${label}`), body);
+    assert.match(body, /Failed fields: 1 → 0/);
+    assert.equal(await popup.locator('#runHistoryBody .tool-list li').count(), 2);
+
+    await popup.click('#clearRunHistoryBtn');
+    await popup.click('#confirmOk');
+    await popup.waitForFunction(() => /Run Full QA on this page/.test(document.getElementById('runHistoryBody').textContent));
+    assert.deepEqual(env.errors, []);
+  } finally { await env.close(); }
+});
+
+test('test session: charter, timer, typed notes with the page, pause, survives reopening, end and export', async () => {
+  const env = await launch();
+  try {
+    let { popup } = await env.open('/modal');
+    await popup.click('#tabOutputButton');
+    await popup.fill('#sessionCharter', 'Add TRAI user with wrong emails');
+    await popup.click('#sessionStartBtn');
+    await popup.selectOption('#sessionNoteType', 'Bug');
+    await popup.fill('#sessionNoteText', 'Email accepts two @ signs');
+    await popup.press('#sessionNoteText', 'Control+Enter');
+    await popup.waitForSelector('#sessionBody li[data-type="Bug"]');
+    await popup.fill('#sessionNoteText', 'Check the mobile length rule');
+    await popup.click('#sessionAddNoteBtn');
+    await popup.waitForFunction(() => document.querySelectorAll('#sessionBody .tool-list li').length === 2);
+    assert.match(await popup.textContent('#sessionBody li[data-type="Bug"]'), /\+0:\d\d.*Bug.*Email accepts two @ signs.*qa\.example\.test\/modal/);
+    await popup.click('#sessionPauseBtn');
+    await popup.waitForFunction(() => /paused/.test(document.getElementById('sessionTimer').textContent));
+
+    ({ popup } = await env.open('/modal'));
+    await popup.click('#tabOutputButton');
+    await popup.waitForFunction(() => document.querySelectorAll('#sessionBody .tool-list li').length === 2, null, { timeout: 10000 });
+    assert.match(await popup.textContent('#sessionTimer'), /paused/);
+    await popup.click('#sessionBody li[data-type="Note"] .session-note-remove');
+    await popup.waitForFunction(() => document.querySelectorAll('#sessionBody .tool-list li').length === 1);
+    await popup.click('#sessionEndBtn');
+    await popup.waitForFunction(() => /ended/.test(document.getElementById('sessionTimer').textContent));
+    const text = await popup.evaluate('sessionToMarkdown(testSession)');
+    assert.match(text, /# Test session — Add TRAI user with wrong emails/);
+    assert.match(text, /Notes: 1 \(1 Bug\)/);
+    assert.match(text, /\*\*Bug\*\* — Email accepts two @ signs/);
+    assert.doesNotMatch(text, /mobile length/);
+
+    await popup.click('#sessionNewBtn');
+    await popup.click('#confirmOk');
+    await popup.waitForSelector('#sessionCharter');
+    assert.equal(await popup.textContent('#sessionTimer'), 'Not started');
+    assert.deepEqual(env.errors, []);
   } finally { await env.close(); }
 });
 
@@ -1459,6 +1633,136 @@ test('without site access, page buttons stay clickable and ask Chrome for access
     assert.ok(requests.every(r => (r.origins || []).length), 'site access was requested');
     // Declining explains what happened and how to allow it later; nothing ran.
     assert.match(await popup.textContent('.toast'), /not granted|allow/i);
+  } finally { await env.close(); }
+});
+
+test('page evidence: Selected area, Visible screen and Full page each save the right picture; Esc cancels an area', async () => {
+  const env = await launch();
+  try {
+    const { site, popup } = await env.open('/tall');
+    await env.worker.evaluate(() => {
+      self.__downloads = [];
+      self.SFFAExt.downloads.download = async options => { self.__downloads.push({ filename: options.filename, url: options.url }); return 1; };
+    });
+    /** Width and height of the last saved PNG (read from its header). */
+    const lastPng = async () => env.worker.evaluate(() => {
+      const last = self.__downloads.at(-1);
+      const bytes = Uint8Array.from(atob(last.url.split(',')[1].slice(0, 64)), c => c.charCodeAt(0));
+      const view = new DataView(bytes.buffer);
+      return { filename: last.filename, width: view.getUint32(16), height: view.getUint32(20) };
+    });
+    const saved = n => env.worker.evaluate(count => self.__downloads.length === count, n);
+    /** RGB of one pixel of the last saved PNG. */
+    const pixel = (x, y) => env.worker.evaluate(async ([px, py]) => {
+      const bitmap = await createImageBitmap(await (await fetch(self.__downloads.at(-1).url)).blob());
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      return Array.from(ctx.getImageData(px, py, 1, 1).data.slice(0, 3));
+    }, [x, y]);
+    await popup.click('#tabOutputButton');
+
+    await popup.check('input[name="captureMode"][value="full"]');
+    await popup.click('#captureReportBtn');
+    await popup.waitForFunction(() => !document.getElementById('captureReportBtn').disabled, null, { timeout: 60000 });
+    assert.ok(await saved(1), 'full page saved');
+    const full = await lastPng();
+    assert.match(full.filename, /^sffa-report-\d+\.png$/);
+    assert.ok(full.height > 3000, `full page is taller than the page (${full.height})`);
+
+    await popup.check('input[name="captureMode"][value="visible"]');
+    await popup.click('#captureReportBtn');
+    await popup.waitForFunction(() => !document.getElementById('captureReportBtn').disabled, null, { timeout: 60000 });
+    assert.ok(await saved(2), 'visible screen saved');
+    const visible = await lastPng();
+    assert.match(visible.filename, /^sffa-report-screen-\d+\.png$/);
+    assert.ok(visible.height < 2000, `only the screen, not the whole page (${visible.height})`);
+
+    await popup.check('input[name="captureMode"][value="area"]');
+    assert.equal(await popup.isVisible('#captureModeHint'), true);
+    await popup.click('#captureReportBtn');
+    await site.waitForSelector('[data-qa-kit-overlay="area"]', { state: 'attached', timeout: 10000 });
+    await site.keyboard.press('Escape');
+    await popup.waitForFunction(() => !document.getElementById('captureReportBtn').disabled, null, { timeout: 10000 });
+    assert.equal(await site.locator('[data-qa-kit-overlay]').count(), 0);
+    assert.ok(await saved(2), 'Esc saves nothing');
+
+    await popup.click('#captureReportBtn');
+    await site.waitForSelector('[data-qa-kit-overlay="area"]', { state: 'attached', timeout: 10000 });
+    await site.mouse.move(40, 60);
+    await site.mouse.down();
+    await site.mouse.move(140, 110);
+    await site.mouse.move(240, 160);
+    await site.mouse.up();
+    await popup.waitForFunction(() => !document.getElementById('captureReportBtn').disabled, null, { timeout: 60000 });
+    assert.ok(await saved(3), 'selected area saved');
+    const area = await lastPng();
+    assert.match(area.filename, /^sffa-report-area-\d+\.png$/);
+    assert.deepEqual([area.width, area.height], [200, 100], 'only the dragged box is saved, no activity panel');
+    assert.deepEqual(await pixel(2, 2), [219, 234, 254], 'the dragged part of the page');
+    assert.deepEqual(await pixel(197, 97), [219, 234, 254], 'up to the dragged corner');
+    assert.equal(await site.locator('[data-qa-kit-overlay]').count(), 0, 'no overlay left on the page');
+    assert.equal(await popup.evaluate(() => localStorage.getItem('sffaCaptureMode')), 'area', 'choice remembered');
+    assert.deepEqual(env.errors, []);
+  } finally { await env.close(); }
+});
+
+test('page evidence: Selected area captures exactly the box drawn, also on a centred full-height layout', async () => {
+  const env = await launch();
+  try {
+    const { site, popup } = await env.open('/hero');
+    await env.worker.evaluate(() => {
+      self.__downloads = [];
+      self.SFFAExt.downloads.download = async options => { self.__downloads.push({ url: options.url }); return 1; };
+    });
+    await popup.click('#tabOutputButton');
+    await popup.check('input[name="captureMode"][value="area"]');
+    await popup.click('#captureReportBtn');
+    await site.waitForSelector('[data-qa-kit-overlay="area"]', { state: 'attached', timeout: 15000 });
+    // Measured after the overlay is up (the debugger is already attached, so the page will not move).
+    const box = await site.evaluate(() => { const r = document.getElementById('target').getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; });
+    await site.mouse.move(box.left + 20, box.top + 20);
+    await site.mouse.down();
+    await site.mouse.move(box.left + 80, box.top + 50);
+    await site.mouse.move(box.right - 20, box.bottom - 20);
+    await site.mouse.up();
+    await popup.waitForFunction(() => !document.getElementById('captureReportBtn').disabled, null, { timeout: 60000 });
+    const colours = await env.worker.evaluate(async () => {
+      const bitmap = await createImageBitmap(await (await fetch(self.__downloads.at(-1).url)).blob());
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      // Just the 120 × 60 box: every corner and the middle are inside the red box.
+      return [bitmap.width, bitmap.height, ...[[1, 1], [60, 30], [118, 58]].map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3)))];
+    });
+    const [width, height, ...pixels] = colours;
+    assert.deepEqual([width, height], [120, 60]);
+    for (const rgb of pixels) assert.deepEqual(rgb, [220, 38, 38], `only the red box is in the picture, got ${rgb}`);
+    assert.deepEqual(env.errors, []);
+  } finally { await env.close(); }
+});
+
+test('responsive sweep: screenshots each chosen size, flags sideways scrolling, and leaves the page at its own size', async () => {
+  const env = await launch();
+  try {
+    const { site, popup } = await env.open('/wide');
+    await popup.click('#tabSetupButton');
+    await popup.evaluate(() => { for (const d of document.querySelectorAll('#tabSetup details.advanced-module')) d.open = true; });
+    await popup.evaluate(() => {
+      for (const box of document.querySelectorAll('#sweepPresets input')) box.checked = ['iphone-14', 'laptop-1366'].includes(box.value);
+    });
+    await popup.click('#sweepRunBtn');
+    await popup.waitForFunction(() => /size\(s\) captured/.test(document.getElementById('sweepStatus').textContent), null, { timeout: 120000 });
+    assert.match(await popup.textContent('#sweepStatus'), /2 size\(s\) captured · 1 with sideways scrolling/);
+    const rows = await popup.locator('#sweepResults li').allTextContents();
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /390 × 844.*Sideways scrolling: page is 900px wide in a 390px screen/);
+    assert.match(rows[1], /1366 × 768.*Fits the width/);
+    assert.equal(await popup.isVisible('#sweepReportBtn'), true);
+    await popup.click('#sweepResults li:first-child summary');
+    await popup.waitForFunction(() => document.querySelector('#sweepResults li img')?.naturalWidth >= 390, null, { timeout: 10000 });
+    assert.notEqual(await site.evaluate(() => window.innerWidth), 390, 'the page is back at its own size');
+    assert.deepEqual(env.errors, []);
   } finally { await env.close(); }
 });
 

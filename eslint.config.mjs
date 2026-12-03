@@ -4,7 +4,7 @@ import path from 'node:path';
 // The popup is split into ordered classic scripts that share one global scope (see popup/popup.html).
 // Collect each file's top-level declarations so no-undef still catches typos across the split.
 const POPUP_SCRIPTS = ['popup/icons.js', 'popup/state.js', 'popup/ui.js', 'popup/sections/ai.js', 'popup/sections/files.js',
-  'popup/sections/test.js', 'popup/sections/output.js', 'popup/sections/setup.js', 'popup/main.js'];
+  'popup/sections/test.js', 'popup/sections/output.js', 'popup/sections/tools.js', 'popup/sections/sweep.js', 'popup/sections/history.js', 'popup/sections/session.js', 'popup/sections/setup.js', 'popup/main.js'];
 const popupGlobals = {};
 for (const file of POPUP_SCRIPTS) {
   const source = fs.readFileSync(path.join(import.meta.dirname, file), 'utf8');

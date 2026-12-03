@@ -111,7 +111,7 @@ test('every popup → page call has a time limit (timeoutMs or watchdogMs)', () 
   const fs = require('node:fs');
   const path = require('node:path');
   const espree = require('espree');
-  const files = ['popup/main.js', 'popup/sections/ai.js', 'popup/sections/output.js', 'popup/sections/setup.js', 'popup/sections/test.js', 'popup/sections/files.js'];
+  const files = ['popup/main.js', 'popup/sections/ai.js', 'popup/sections/output.js', 'popup/sections/setup.js', 'popup/sections/test.js', 'popup/sections/files.js', 'popup/sections/tools.js'];
   const missing = [];
   for (const file of files) {
     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');

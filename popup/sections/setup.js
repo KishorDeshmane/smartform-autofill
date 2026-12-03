@@ -60,7 +60,7 @@ async function applyDebuggerAvailability() {
   const networkRestore = document.getElementById('restoreNetworkProfileBtn');
   const viewportPreview = document.getElementById('viewportPreviewBtn');
   const unavailableText = 'Screenshots, activity capture, network profiles, and viewport preview require Chromium DevTools Protocol and are unavailable in Firefox.';
-  document.querySelectorAll('#networkProfile, #applyNetworkProfileBtn, #restoreNetworkProfileBtn, #applyViewportBtn, #restoreViewportBtn, #viewportPreviewBtn, #viewportWidth, #viewportHeight, #viewportOpenWindowBtn, #viewportPreset, #viewportRotateBtn').forEach(control => {
+  document.querySelectorAll('#networkProfile, #applyNetworkProfileBtn, #restoreNetworkProfileBtn, #applyViewportBtn, #restoreViewportBtn, #viewportPreviewBtn, #viewportWidth, #viewportHeight, #viewportOpenWindowBtn, #viewportPreset, #viewportRotateBtn, #sweepRunBtn, #sweepPresets input, #captureModes input').forEach(control => {
     control.disabled = true;
     control.title = unavailableText;
   });
@@ -378,14 +378,71 @@ async function onStopCaptureClick() {
 
 
 /** Requests an activity capture report and renders or downloads the response. */
+/** The chosen capture mode: 'area', 'visible' or 'full' (remembered in this browser). */
+function currentCaptureMode() {
+  const value = document.querySelector('input[name="captureMode"]:checked')?.value;
+  return ['area', 'visible', 'full'].includes(value) ? value : 'full';
+}
+
+/** Restores the remembered capture mode and keeps the area hint in step with the choice. */
+function initCaptureModes() {
+  let saved = 'full';
+  try { saved = localStorage.getItem('sffaCaptureMode') || 'full'; } catch (_) { /* default */ }
+  const radio = document.querySelector(`input[name="captureMode"][value="${['area', 'visible', 'full'].includes(saved) ? saved : 'full'}"]`);
+  if (radio) radio.checked = true;
+  const sync = () => {
+    const hint = document.getElementById('captureModeHint');
+    if (hint) hint.hidden = currentCaptureMode() !== 'area';
+  };
+  document.querySelectorAll('input[name="captureMode"]').forEach(input => input.addEventListener('change', () => {
+    try { localStorage.setItem('sffaCaptureMode', currentCaptureMode()); } catch (_) { /* optional */ }
+    sync();
+  }));
+  sync();
+}
+
+const CAPTURE_BUTTON_LABEL = 'Capture page evidence (PNG)';
+let areaCaptureWait = null;
+
+/** Puts the capture button back after a capture ended (or was cancelled). */
+function resetCaptureButton() {
+  const btn = document.getElementById('captureReportBtn');
+  if (!btn) return;
+  btn.disabled = false;
+  btn.removeAttribute('aria-busy');
+  setActionButtonLabel(btn, CAPTURE_BUTTON_LABEL);
+  if (areaCaptureWait) { clearTimeout(areaCaptureWait); areaCaptureWait = null; }
+}
+
+/** Logs and shows the result of a capture (any mode). */
+async function reportCaptureResult(response) {
+  const what = response.mode === 'area' ? 'Selected-area' : response.mode === 'visible' ? 'Visible-screen' : 'Full-page';
+  const fallbackNote = response.usedViewportFallback
+    ? ' — full-page capture failed on this page, saved a viewport-only screenshot instead' : '';
+  await updateQaDashboard({
+    console: response.consoleCount || 0,
+    network: response.networkCount || 0,
+    issues: Math.max(summary.issues ?? 0, response.errorCount || 0)
+  }, 'capture report', response);
+  await SFFALogger.log(
+    `✓ ${what} PNG report captured (${response.consoleCount} console line(s), ${response.networkCount} network line(s), ${response.errorCount} error(s) explained)${fallbackNote}`,
+    response.errorCount || response.usedViewportFallback ? 'warn' : 'success'
+  );
+  showToast(response.errorCount ? `Report saved — ${response.errorCount} error(s) found & explained` : 'Report saved — check your downloads');
+  await renderLogs();
+}
+
 async function onCaptureReportClick() {
   const btn = document.getElementById('captureReportBtn');
   if (!(await ensureCapturePermissions())) {
     showToast('Permission denied. Screenshot and activity reports need Chrome DevTools access.');
     return;
   }
+  const mode = currentCaptureMode();
   btn.disabled = true;
-  btn.textContent = 'Capturing...';
+  btn.setAttribute('aria-busy', 'true');
+  setActionButtonLabel(btn, mode === 'area' ? 'Drag a box on the page…' : 'Capturing...');
+  let waitingForArea = false;
 
   try {
     const tab = await getActiveTab();
@@ -394,37 +451,55 @@ async function onCaptureReportClick() {
       throw new Error('Cannot capture this type of page');
     }
 
+    if (mode === 'area') {
+      // The page shows a crosshair; the background takes the picture when the box is drawn.
+      const armed = await sendRuntimeMessage({ type: 'SFFA_ARM_AREA_CAPTURE', tabId: tab.id });
+      if (!armed?.ok) throw new Error(armed?.error || 'Could not start the area capture');
+      // The page shows Chrome's "debugging" bar now; the box is drawn after it appeared, so nothing moves.
+      if (!await ensureContentScriptInjected(tab.id)) throw new Error('Could not reach this page. Reload the tab and try again.');
+      const started = await sendTabMessage(tab.id, { type: 'SFFA_PAGE_TOOL', tool: 'areaSelect' }, { timeoutMs: 10000 });
+      if (!started?.ok) throw new Error(started?.error || 'Could not start the area selection');
+      waitingForArea = true;
+      showToast('Drag a box on the page to capture it (Esc cancels)');
+      areaCaptureWait = setTimeout(resetCaptureButton, 125000);
+      return;
+    }
+
     const response = await sendRuntimeMessage({
       type: 'SFFA_CAPTURE_REPORT',
-      tabId: tab.id
+      tabId: tab.id,
+      mode
     });
 
     if (!response || !response.ok) {
       throw new Error(response?.error || 'Capture failed');
     }
-
-    const fallbackNote = response.usedViewportFallback
-      ? ' — full-page capture failed on this page, saved a viewport-only screenshot instead' : '';
-    await updateQaDashboard({
-      console: response.consoleCount || 0,
-      network: response.networkCount || 0,
-      issues: Math.max(summary.issues ?? 0, response.errorCount || 0)
-    }, 'capture report', response);
-    await SFFALogger.log(
-      `✓ PNG report captured (${response.consoleCount} console line(s), ${response.networkCount} network line(s), ${response.errorCount} error(s) explained)${fallbackNote}`,
-      response.errorCount || response.usedViewportFallback ? 'warn' : 'success'
-    );
-    showToast(response.errorCount ? `Report saved — ${response.errorCount} error(s) found & explained` : 'Report saved — check your downloads');
-    await renderLogs();
+    await reportCaptureResult(response);
   } catch (err) {
     await SFFALogger.log(`⚠ ${err.message}`, 'error');
     showToast(err.message);
     await renderLogs();
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Capture page evidence (PNG)';
-    await refreshCaptureStatus();
+    if (!waitingForArea) {
+      resetCaptureButton();
+      await refreshCaptureStatus();
+    }
   }
+}
+
+/** The background finished (or the tester cancelled) a selected-area capture. */
+async function onAreaCaptureResult(message) {
+  if (!areaCaptureWait && !document.getElementById('captureReportBtn')?.disabled) return;
+  resetCaptureButton();
+  if (message.cancelled) { showToast(message.expired ? 'Area capture timed out: click Capture again' : 'Area capture cancelled'); await refreshCaptureStatus(); return; }
+  if (!message.ok) {
+    await SFFALogger.log(`⚠ ${message.error || 'Area capture failed'}`, 'error');
+    showToast(message.error || 'Area capture failed');
+    await renderLogs();
+  } else {
+    await reportCaptureResult(message);
+  }
+  await refreshCaptureStatus();
 }
 
 window.SFFAExt.onMessage((message, sender) => {
@@ -448,6 +523,9 @@ window.SFFAExt.onMessage((message, sender) => {
       }
       if (message.type === 'SFFA_PICKED_PROGRESS') {
         updatePickedProgress(message);
+      }
+      if (message.type === 'SFFA_AREA_CAPTURE_RESULT') {
+        onAreaCaptureResult(message);
       }
       if (message.type === 'SFFA_DYNAMIC_FIELDS') {
         const currentHost = (() => { try { return new URL(activeSummaryTab?.url || '').hostname; } catch (_) { return ''; } })();

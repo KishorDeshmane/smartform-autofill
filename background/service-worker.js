@@ -63,9 +63,19 @@ self.SFFAExt.runtime.onSuspend?.addListener(() => {
 const POPUP_ONLY_MESSAGES = new Set([
   'SFFA_AI_CHAT', 'SFFA_ENSURE_MIGRATION', 'SFFA_CAPTURE_REPORT', 'SFFA_NETWORK_PROFILE',
   'SFFA_VIEWPORT_PREVIEW', 'SFFA_APPLY_VIEWPORT', 'SFFA_RESTORE_VIEWPORT', 'SFFA_START_CAPTURE', 'SFFA_STOP_CAPTURE', 'SFFA_IS_CAPTURING',
-  'SFFA_CAPTURE_COUNTS', 'SFFA_DEBUGGER_AVAILABLE'
+  'SFFA_CAPTURE_COUNTS', 'SFFA_DEBUGGER_AVAILABLE', 'SFFA_FRESH_SESSION', 'SFFA_ARM_AREA_CAPTURE'
 ]);
-const CONTENT_ONLY_MESSAGES = new Set(['SFFA_GET_FILE_CONTENTS', 'SFFA_ACTIVITY_EVENTS']);
+const CONTENT_ONLY_MESSAGES = new Set(['SFFA_GET_FILE_CONTENTS', 'SFFA_ACTIVITY_EVENTS', 'SFFA_CAPTURE_AREA', 'SFFA_AREA_CAPTURE_CANCELLED']);
+/**
+ * "Selected area" capture: the popup arms a tab first; the page script may then send one selected
+ * rectangle within two minutes. A page can never start a screenshot on its own.
+ */
+const armedAreaCaptures = new Map();
+const AREA_CAPTURE_ARM_MS = 120000;
+/** Tells an open popup / side panel how an area capture ended (nobody may be listening). */
+function announceAreaCapture(result) {
+  try { chrome.runtime.sendMessage({ type: 'SFFA_AREA_CAPTURE_RESULT', ...result })?.catch?.(() => {}); } catch (_) { /* no popup open */ }
+}
 /** Storage writes a content script (running inside an untrusted page) may request. */
 const CONTENT_ALLOWED_MUTATIONS = new Set(['setLastData', 'addUsed']);
 const MAX_MUTATION_ARGS = 10;
@@ -184,9 +194,55 @@ self.SFFAExt.onMessage((message, sender, sendResponse) => {
 
   if (message.type === 'SFFA_CAPTURE_REPORT') {
     if (!self.SFFAReportCapture) { sendResponse(REPORT_CAPTURE_UNAVAILABLE); return false; }
-    self.SFFAReportCapture.captureFullPageReport(message.tabId, { download: message.download !== false })
+    self.SFFAReportCapture.captureFullPageReport(message.tabId, { download: message.download !== false, mode: message.mode === 'visible' ? 'visible' : 'full' })
       .then((result) => sendResponse(result))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (message.type === 'SFFA_ARM_AREA_CAPTURE') {
+    if (!Number.isInteger(message.tabId) || message.tabId < 0) {
+      sendResponse({ ok: false, error: 'A valid browser tab is required.' });
+      return false;
+    }
+    if (!self.SFFAReportCapture) { sendResponse(REPORT_CAPTURE_UNAVAILABLE); return false; }
+    const tabId = message.tabId;
+    const armedUntil = Date.now() + AREA_CAPTURE_ARM_MS;
+    armedAreaCaptures.set(tabId, armedUntil);
+    // No box drawn in time: forget it and let the debugger go.
+    setTimeout(() => {
+      if (armedAreaCaptures.get(tabId) !== armedUntil) return;
+      armedAreaCaptures.delete(tabId);
+      self.SFFAReportCapture.cancelAreaCapture(tabId).catch(() => {});
+      announceAreaCapture({ ok: false, cancelled: true, expired: true, tabId });
+    }, AREA_CAPTURE_ARM_MS + 1000);
+    // Start the debugger before the box is drawn, so the page does not move between selection and picture.
+    self.SFFAReportCapture.prepareAreaCapture(tabId)
+      .then(result => sendResponse(result))
+      .catch(error => { armedAreaCaptures.delete(tabId); sendResponse({ ok: false, error: error.message }); });
+    return true;
+  }
+
+  if (message.type === 'SFFA_AREA_CAPTURE_CANCELLED') {
+    armedAreaCaptures.delete(sender.tab.id);
+    self.SFFAReportCapture?.cancelAreaCapture(sender.tab.id).catch(() => {});
+    announceAreaCapture({ ok: false, cancelled: true, tabId: sender.tab.id });
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === 'SFFA_CAPTURE_AREA') {
+    const tabId = sender.tab.id;
+    const armedUntil = armedAreaCaptures.get(tabId);
+    armedAreaCaptures.delete(tabId);
+    if (!armedUntil || armedUntil < Date.now()) {
+      sendResponse({ ok: false, error: 'Area capture was not started from QA Kit, or it expired. Click Capture again.' });
+      return false;
+    }
+    if (!self.SFFAReportCapture) { sendResponse(REPORT_CAPTURE_UNAVAILABLE); return false; }
+    self.SFFAReportCapture.captureFullPageReport(tabId, { mode: 'area', clip: message.rect })
+      .catch(error => ({ ok: false, error: error.message }))
+      .then(result => { announceAreaCapture({ ...result, tabId }); sendResponse(result); });
     return true;
   }
 
@@ -211,6 +267,23 @@ self.SFFAExt.onMessage((message, sender, sendResponse) => {
     self.SFFAReportCapture.captureViewportPreview(message.tabId, message.width, message.height, message.device)
       .then(result => sendResponse(result))
       .catch(error => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
+  if (message.type === 'SFFA_FRESH_SESSION') {
+    if (!Number.isInteger(message.tabId) || message.tabId < 0 || typeof message.url !== 'string') {
+      sendResponse({ ok: false, error: 'A valid browser tab is required.' });
+      return false;
+    }
+    (async () => {
+      let browserCleared = false, cookies = 0, reason = '';
+      if (self.SFFAReportCapture?.isDebuggerApiAvailable) {
+        try { ({ cookies } = await self.SFFAReportCapture.clearSiteData(message.tabId, message.url)); browserCleared = true; }
+        catch (error) { reason = error.message; }
+      } else reason = 'this browser does not let extensions remove them';
+      await chrome.tabs.reload(message.tabId);
+      return { ok: true, browserCleared, cookies, reason };
+    })().then(result => sendResponse(result)).catch(error => sendResponse({ ok: false, error: error.message }));
     return true;
   }
 

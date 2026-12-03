@@ -68,6 +68,8 @@ async function updateTargetTab() {
   catch (error) { console.warn('[QA Kit] Could not restore the saved summary for this tab:', error); }
   try { await restoreFullQaDownloads(tab); }
   catch (error) { console.warn('[QA Kit] Could not restore the last Full QA report:', error); }
+  try { await renderRunHistory(tab); }
+  catch (error) { console.warn('[QA Kit] Could not show the run history:', error); }
   let hostname = '';
   try { hostname = new URL(tab.url).hostname; } catch (_) { /* Best-effort fallback: failure is intentionally non-fatal. */ }
   target.textContent = `Target: ${sanitizeReportText(tab.title || 'Untitled page')}${hostname ? ` (${hostname})` : ''}`;
@@ -510,6 +512,10 @@ async function init() {
   document.getElementById('stopCaptureBtn').addEventListener('click', onStopCaptureClick);
   refreshCaptureStatus();
   initViewportPresets();
+  initMoreChecks();
+  initResponsiveSweep();
+  initCaptureModes();
+  initTestSession();
   applyDebuggerAvailability();
 
   document.getElementById('freshDataToggle').addEventListener('change', async (e) => {

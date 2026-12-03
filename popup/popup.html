@@ -228,6 +228,47 @@
       </div>
     </details>
 
+    <details id="moreChecksCard" class="card collapsible-card more-checks">
+      <summary class="card-header collapsible-summary"><span class="card-icon" data-icon="beaker" aria-hidden="true"></span><h2>More checks <span class="optional-tag">Optional</span></h2></summary>
+      <p class="card-description">Extra checks for the current page. Nothing is submitted, and every change can be undone.</p>
+
+      <section class="tool-block" aria-labelledby="fieldRulesTitle">
+        <h3 id="fieldRulesTitle">Field rules</h3>
+        <p class="file-hint">Every field's rules as the page defines them: required, length, pattern, min/max, file types. Compare them with the requirements.</p>
+        <button id="fieldRulesBtn" class="btn btn-secondary" type="button" data-requires-ext data-icon="list">Show field rules</button>
+        <div id="fieldRulesResult" class="tool-result hidden" aria-live="polite"></div>
+      </section>
+
+      <section class="tool-block" aria-labelledby="tabOrderTitle">
+        <h3 id="tabOrderTitle">Keyboard order</h3>
+        <p class="file-hint">Numbers every Tab stop on the page and finds fields the keyboard skips or cannot reach.</p>
+        <div class="export-row">
+          <button id="tabOrderBtn" class="btn btn-secondary" type="button" data-requires-ext data-icon="keyboard">Show tab order</button>
+          <button id="tabOrderHideBtn" class="btn btn-small" type="button" data-icon="x" hidden>Hide numbers</button>
+        </div>
+        <div id="tabOrderResult" class="tool-result hidden" aria-live="polite"></div>
+      </section>
+
+      <section class="tool-block" aria-labelledby="textStressTitle">
+        <h3 id="textStressTitle">Text stress</h3>
+        <p class="file-hint">Hindi, emoji, symbols and very long text in the text boxes; longer page text (as after translation); right-to-left layout.</p>
+        <div class="tool-button-grid">
+          <button id="stressFillBtn" class="btn btn-secondary" type="button" data-requires-ext data-icon="pencil">Fill Unicode &amp; long text</button>
+          <button id="stressPseudoBtn" class="btn btn-secondary" type="button" data-requires-ext data-icon="ruler">Lengthen page text</button>
+          <button id="stressRtlBtn" class="btn btn-secondary" type="button" data-requires-ext data-icon="refresh">Flip to right-to-left</button>
+          <button id="stressRestoreBtn" class="btn btn-secondary" type="button" data-requires-ext data-icon="refresh">Restore page</button>
+        </div>
+        <div id="textStressResult" class="tool-result hidden" aria-live="polite"></div>
+      </section>
+
+      <section class="tool-block" aria-labelledby="freshSessionTitle">
+        <h3 id="freshSessionTitle">Fresh session</h3>
+        <p class="file-hint">Clears this site's cookies and stored data, then reloads, so you see it as a new visitor. You will be logged out of this site only.</p>
+        <button id="freshSessionBtn" class="btn btn-warn-outline" type="button" data-requires-ext data-icon="trash">Clear site data &amp; reload</button>
+        <div id="freshSessionResult" class="tool-result hidden" aria-live="polite"></div>
+      </section>
+    </details>
+
     </div>
 
     <div id="tabOutput" class="tab-panel" role="tabpanel" aria-labelledby="tabOutputButton" tabindex="0" hidden>
@@ -252,6 +293,14 @@
       <div id="summaryError" class="summary-error hidden" role="alert" hidden></div>
       <div id="summaryDebug" class="summary-debug hidden" aria-live="polite"></div>
       <div id="targetTab" class="target-tab">Target: No page selected</div>
+    </section>
+    <section id="runHistoryCard" class="card" aria-labelledby="runHistoryTitle">
+      <div class="card-header"><h2 id="runHistoryTitle"><span class="card-icon" data-icon="clock" aria-hidden="true"></span>Run history</h2><span id="runHistoryCount" class="action-count">This page</span></div>
+      <div id="runHistoryBody" class="tool-result" aria-live="polite"></div>
+    </section>
+    <section id="testSessionCard" class="card" aria-labelledby="testSessionTitle">
+      <div class="card-header"><h2 id="testSessionTitle"><span class="card-icon" data-icon="activity" aria-hidden="true"></span>Test session</h2><span id="sessionTimer" class="action-count session-timer" aria-live="off">Not started</span></div>
+      <div id="sessionBody" class="tool-result session-body"></div>
     </section>
     <section class="card">
       <div class="card-header">
@@ -283,7 +332,15 @@
         <h2><span class="card-icon" data-icon="camera" aria-hidden="true"></span>Reports</h2>
         <span class="badge chromium-only" data-icon="info">Chrome / Edge only</span>
       </div>
-      <div class="report-option"><strong>Page evidence (PNG)</strong><p>Full-page screenshot with console and network summaries.</p><button id="captureReportBtn" class="btn btn-large" data-requires-ext data-icon="camera">Capture page evidence (PNG)</button></div>
+      <div class="report-option"><strong>Page evidence (PNG)</strong><p>Screenshot of the page. Visible screen and Full page add console and network summaries.</p>
+        <fieldset class="capture-modes" id="captureModes">
+          <legend>What to capture</legend>
+          <label class="capture-mode"><input type="radio" name="captureMode" value="area" /> <span><b>Selected area</b><small>Drag a box on the page</small></span></label>
+          <label class="capture-mode"><input type="radio" name="captureMode" value="visible" /> <span><b>Visible screen</b><small>What is on screen now</small></span></label>
+          <label class="capture-mode"><input type="radio" name="captureMode" value="full" checked /> <span><b>Full page</b><small>Top to bottom</small></span></label>
+        </fieldset>
+        <button id="captureReportBtn" class="btn btn-large" data-requires-ext data-icon="camera">Capture page evidence (PNG)</button>
+        <p id="captureModeHint" class="file-hint" aria-live="polite" hidden>After clicking, drag a box on the page. Esc cancels. Only that box is saved (no console summary). The file is saved even if this panel closes.</p></div>
       <div class="report-option"><strong>Full QA report (JSON / HTML)</strong><p>Run Full QA on the Test tab. When it finishes, pick the HTML report, JSON data or page screenshot to download.</p></div>
       <div class="hint-row"><span class="file-hint">Chrome may show its debugger notice during capture.</span><button class="help-tip" type="button" title="The screenshot includes console/network summaries. Chrome shows its standard debugger banner during capture; use Stop Capturing to detach." aria-label="Help: page evidence">i</button></div>
 
@@ -427,6 +484,18 @@
           <div class="viewport-zoom-scroll"><img id="viewportZoomImage" alt="Zoomed full-page viewport preview" /></div>
         </dialog>
       </div>
+      <section class="sweep-block" aria-labelledby="sweepTitle">
+        <h3 id="sweepTitle">Responsive sweep</h3>
+        <p class="file-hint">Screenshots this page at several screen sizes in one go and checks each for sideways scrolling.</p>
+        <fieldset id="sweepPresets" class="sweep-presets"><legend class="visually-hidden">Screen sizes</legend></fieldset>
+        <div class="export-row">
+          <button id="sweepRunBtn" class="btn btn-small btn-primary" type="button" data-icon="layers">Run sweep</button>
+          <button id="sweepStopBtn" class="btn btn-small btn-warn-outline" type="button" data-icon="stop" hidden>Stop</button>
+          <button id="sweepReportBtn" class="btn btn-small" type="button" data-icon="download" hidden>Download report (HTML)</button>
+        </div>
+        <p id="sweepStatus" class="file-hint" role="status" aria-live="polite"></p>
+        <ul id="sweepResults" class="tool-list hidden" aria-label="Responsive sweep results"></ul>
+      </section>
     </details>
 
     <details class="card shortcut-guide collapsible-card">
@@ -535,6 +604,10 @@
   <script src="sections/files.js"></script>
   <script src="sections/test.js"></script>
   <script src="sections/output.js"></script>
+  <script src="sections/tools.js"></script>
+  <script src="sections/sweep.js"></script>
+  <script src="sections/history.js"></script>
+  <script src="sections/session.js"></script>
   <script src="sections/setup.js"></script>
   <script src="main.js"></script>
 </body>

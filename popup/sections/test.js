@@ -1529,6 +1529,8 @@ async function runFullQaRunFlow() {
     try { await window.SFFAExt.store.set(FULL_QA_REPORT_KEY, savedReport); }
     catch (e) { await SFFALogger.log(`Could not keep the report after the popup closes: ${e.message}`, 'warn'); }
     renderFullQaDownloads(savedReport);
+    try { await recordRunHistory(tab, safeQaReport); await renderRunHistory(tab); }
+    catch (e) { await SFFALogger.log(`Could not save this run to the run history: ${e.message}`, 'warn'); }
 
     const { h } = window.SFFADom;
     if (fieldsDetected === 0) {
